@@ -161,3 +161,102 @@ Exceptions can occur and shall not interfere our tests. They are logged and can 
 - a task neither interrupts nor ends in time (30 seconds by default), e.g. because it needs a lock which is held by a paused task
 - a task has already ended but is in running order again, or it ends without reaching its checkpoint
 - `interrupt()` is called by a thread which is not a task, e.g. by asynchronous code
+
+
+## Comparison
+
+This library replays exactly the order you define. Most other tools search for a failing order themselves.
+
+| Tool                                                | Finds unknown races | Same result every run | Needs interruptions | Setup                  | Use it for                                                  |
+| --------------------------------------------------- | ------------------- | --------------------- | ------------------- | ---------------------- | ----------------------------------------------------------- |
+| jConcurrencyOrchestra                               | no                  | yes                   | yes                 | test dependency        | a specific race, also with Spring and a database            |
+| [Lincheck](https://github.com/JetBrains/lincheck)   | yes                 | yes                   | no                  | test dependency        | in-memory code and data structures, prints the failing order |
+| [VMLens](https://vmlens.com/)                       | yes                 | yes                   | no                  | Maven plugin           | in-memory code in plain JUnit tests                         |
+| [Fray](https://github.com/cmu-pasta/fray)           | yes                 | by replay             | no                  | Maven or Gradle plugin | randomized search, also for deadlocks, downloads its own JDK |
+| [jcstress](https://github.com/openjdk/jcstress)     | yes, low level      | no, statistical       | no                  | separate project       | `volatile`, lock-free code, memory model                    |
+
+They complement each other: find a race with one of them, then keep this exact order as a readable regression test with jConcurrencyOrchestra.
+
+
+### Same race in each tool
+
+Two threads increase a number, but reading and writing it is not atomic. Therefore one update can get lost.
+
+```java
+Map<String, Integer> m = new ConcurrentHashMap<>(Map.of("n", 0));
+Runnable inc = () -> m.put("n", m.get("n") + 1);
+```
+
+**jConcurrencyOrchestra** runs the defined order:
+
+```java
+Task a = () -> { int n = m.get("n"); orchestra.interrupt("before-write"); m.put("n", n + 1); };
+Task b = inc::run;
+
+orchestra.start(until(a, "before-write"), finish(b), finish(a));
+assertEquals(2, m.get("n")); // always fails, it is 1
+```
+
+**Lincheck** searches for a failing order:
+
+```java
+Lincheck.runConcurrentTest(() -> {
+    // create m and inc here
+    var a = new Thread(inc);
+    var b = new Thread(inc);
+    a.start();
+    b.start();
+    try {
+        a.join();
+        b.join();
+    } catch (InterruptedException e) {
+        throw new RuntimeException(e);
+    }
+    assertEquals(2, m.get("n"));
+});
+```
+
+**VMLens** repeats the test for the possible orders:
+
+```java
+try (var orders = new AllInterleavings("lost update")) {
+    while (orders.hasNext()) {
+        // create m and inc, start and join both threads, assert as above
+    }
+}
+```
+
+**Fray** repeats the test with random orders:
+
+```java
+@ExtendWith(FrayTestExtension.class)
+class CounterTest {
+
+    @FrayTest(iterations = 1000)
+    void lostUpdate() throws Exception {
+        // create m and inc, start and join both threads, assert as above
+    }
+}
+```
+
+**jcstress** runs it millions of times and counts the results:
+
+```java
+@JCStressTest
+@State
+@Outcome(id = "2", expect = Expect.ACCEPTABLE)
+@Outcome(id = "1", expect = Expect.FORBIDDEN, desc = "lost update")
+public class CounterStress {
+
+    int n;
+
+    @Actor
+    public void a() { n++; }
+
+    @Actor
+    public void b() { n++; }
+
+    @Arbiter
+    public void result(I_Result r) { r.r1 = n; }
+}
+```
