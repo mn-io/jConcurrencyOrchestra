@@ -5,11 +5,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -54,10 +52,28 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
      * @throws OrchestrationException if another thread than a task interrupts, if a task has already ended when it is its turn or if a task neither interrupts nor ends in time, e.g. as it needs a lock of a paused task
      */
     public boolean start(final Task... runningOrder) throws InterruptedException {
-        final List<TaskWrapper> order = wrap(runningOrder);
-        log.info("Running order: {}", order.stream().map(Thread::getName).collect(Collectors.joining(", ")));
+        return start(Stream.of(runningOrder).map(Step::next).toArray(Step[]::new));
+    }
 
-        final Collection<TaskWrapper> all = new LinkedHashSet<>(order);
+    /**
+     * Same as {@link #start(Task...)}, but each step defines how far its task runs, e.g.
+     * <pre>
+     * start(until(task1, "before-save"), finish(task2), finish(task1))
+     * </pre>
+     *
+     * @param runningOrder
+     * @return true if all tasks ran successfully
+     * @throws InterruptedException
+     * @throws OrchestrationException see {@link #start(Task...)}, also if a task ends without reaching its checkpoint
+     */
+    public boolean start(final Step... runningOrder) throws InterruptedException {
+        final Map<Task, TaskWrapper> wrappers = new IdentityHashMap<>();
+        final Collection<TaskWrapper> all = new LinkedHashSet<>();
+        for (final Step step : runningOrder) {
+            all.add(wrappers.computeIfAbsent(step.getTask(), OrchestratedInterruptServiceImpl::wrap));
+        }
+        log.info("Running order: {}", Stream.of(runningOrder).map(step -> wrappers.get(step.getTask()) + step.toString()).collect(Collectors.joining(", ")));
+
         final Semaphore handedOver = new Semaphore(0);
         misuse = null;
         tasks = all;
@@ -66,13 +82,16 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
                 task.start(handedOver);
             }
 
-            for (final TaskWrapper task : order) {
-                proceed(task, handedOver);
+            for (final Step step : runningOrder) {
+                final TaskWrapper task = wrappers.get(step.getTask());
+                do {
+                    proceed(task, step, handedOver);
+                } while (!step.isDone(task));
             }
 
             for (final TaskWrapper task : all) {
                 while (!task.isFinished()) {
-                    proceed(task, handedOver);
+                    proceed(task, Step.finish(task), handedOver);
                 }
             }
         } finally {
@@ -86,9 +105,9 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
         return all.stream().allMatch(TaskWrapper::isSuccess);
     }
 
-    private void proceed(final TaskWrapper task, final Semaphore handedOver) throws InterruptedException {
+    private void proceed(final TaskWrapper task, final Step step, final Semaphore handedOver) throws InterruptedException {
         if (task.isFinished()) {
-            throw new OrchestrationException(task + " is in running order again but has already ended", task.getFailure());
+            throw new OrchestrationException(task + " has already ended, cannot run it" + (step.toString().isEmpty() ? " again" : step), task.getFailure());
         }
         task.proceed();
         if (!handedOver.tryAcquire(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
@@ -116,17 +135,8 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
         final String suffix = description == null ? "" : " '" + description + "'";
         final int count = task.countInterruption();
         log.info("{}. time for thread - Interruption{} called", count, suffix);
-        task.pause();
+        task.pause(description);
         log.info("{}. time for thread - Continue from interruption{}", count, suffix);
-    }
-
-    private static List<TaskWrapper> wrap(final Task... runningOrder) {
-        final Map<Task, TaskWrapper> wrappers = new IdentityHashMap<>();
-        final List<TaskWrapper> order = new ArrayList<>();
-        for (final Task task : runningOrder) {
-            order.add(wrappers.computeIfAbsent(task, OrchestratedInterruptServiceImpl::wrap));
-        }
-        return order;
     }
 
     private static TaskWrapper wrap(final Task task) {

@@ -21,6 +21,8 @@ public abstract class TaskWrapper extends Thread implements Task {
 
     private int interruptions;
 
+    private volatile String checkpoint;
+
     private volatile boolean success;
 
     private volatile Throwable failure;
@@ -138,7 +140,8 @@ public abstract class TaskWrapper extends Thread implements Task {
         turn.release();
     }
 
-    void pause() {
+    void pause(final String checkpoint) {
+        this.checkpoint = checkpoint;
         handedOver.release();
         turn.acquireUninterruptibly();
         if (aborted) {
@@ -164,6 +167,13 @@ public abstract class TaskWrapper extends Thread implements Task {
 
     Throwable getFailure() {
         return failure;
+    }
+
+    /**
+     * @return description of the last interruption
+     */
+    String getCheckpoint() {
+        return checkpoint;
     }
 
     boolean isFinished() {

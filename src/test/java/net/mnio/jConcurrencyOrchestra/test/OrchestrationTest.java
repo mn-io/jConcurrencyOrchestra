@@ -1,5 +1,6 @@
 package net.mnio.jConcurrencyOrchestra.test;
 
+import net.mnio.jConcurrencyOrchestra.InterruptService;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -7,6 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
+import static net.mnio.jConcurrencyOrchestra.test.Step.finish;
+import static net.mnio.jConcurrencyOrchestra.test.Step.until;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -81,6 +84,35 @@ public class OrchestrationTest {
 
         final OrchestrationException e = assertThrows(OrchestrationException.class, () -> service.start(swallowsException));
         assertTrue(e.getMessage().contains("not a task"), e.getMessage());
+    }
+
+    @Test
+    public void runsUntilNamedCheckpoints() throws Exception {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final Task task1 = loadAndSave("1", service);
+        final Task task2 = loadAndSave("2", service);
+
+        assertTrue(service.start(until(task1, "before-save"), finish(task2), finish(task1)));
+
+        assertEquals(List.of("load 1", "load 2", "save 2", "save 1"), events);
+    }
+
+    @Test
+    public void failsIfCheckpointIsNotReached() {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+
+        final OrchestrationException e = assertThrows(OrchestrationException.class,
+                () -> service.start(until(loadAndSave("1", service), "unknown")));
+        assertTrue(e.getMessage().contains("until 'unknown'"), e.getMessage());
+    }
+
+    private Task loadAndSave(final String name, final InterruptService service) {
+        return () -> {
+            service.interrupt("before-load");
+            events.add("load " + name);
+            service.interrupt("before-save");
+            events.add("save " + name);
+        };
     }
 
     private static TaskWrapper task(final String name, final Task task) {
