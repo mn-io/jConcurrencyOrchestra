@@ -1,35 +1,15 @@
 package net.mnio.jConcurrencyOrchestra.test;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.Semaphore;
-
+import java.util.function.Predicate;
 
 /**
  * Wrapper to be extended for running arbitrary code within {@link OrchestratedInterruptServiceImpl} in its own thread.
+ * Only needed to name a task or to verify its exceptions, otherwise a simple {@link Task} is sufficient.
  */
 public abstract class TaskWrapper extends Thread implements Task {
 
-    private List<String> exceptionMessages = new ArrayList<>();
-
-    private List<Class<? extends Throwable>> exceptionTypes = new ArrayList<>();
-
-    private final Semaphore turn = new Semaphore(0);
-
-    private Semaphore handedOver;
-
-    private int interruptions;
-
-    private volatile String checkpoint;
-
-    private volatile boolean success;
-
-    private volatile Throwable failure;
-
-    private volatile boolean finished;
-
-    private volatile boolean aborted;
+    private volatile TaskRunner runner;
 
     /**
      * Creates thread with given name as suffix
@@ -38,9 +18,7 @@ public abstract class TaskWrapper extends Thread implements Task {
      */
     public TaskWrapper(final String name) {
         setName(getName() + "-Task-" + name);
-        setDaemon(true); // a blocked task must not keep the JVM alive
     }
-
 
     /**
      * Creates thread with random name as suffix
@@ -49,30 +27,19 @@ public abstract class TaskWrapper extends Thread implements Task {
         this(UUID.randomUUID().toString().split("-")[0]);
     }
 
+    void setRunner(final TaskRunner runner) {
+        this.runner = runner;
+    }
+
     /**
      * Waits for its first turn to execute {@link #toBeCalled()}.
-     * Records status and exceptions.
      */
     @Override
     public void run() {
-        turn.acquireUninterruptibly();
-        if (aborted) {
-            return;
+        if (runner == null) {
+            throw new IllegalStateException("Has to be started by OrchestratedInterruptServiceImpl.");
         }
-
-        try {
-            toBeCalled();
-            success = true;
-        } catch (final Throwable e) {
-            failure = e;
-            collectExceptionDataRecursively(e);
-            if (!aborted) {
-                e.printStackTrace();
-            }
-        } finally {
-            finished = true;
-            handedOver.release();
-        }
+        runner.run();
     }
 
     /**
@@ -83,12 +50,7 @@ public abstract class TaskWrapper extends Thread implements Task {
      * @return
      */
     public boolean hasExceptionMessage(final String messageContains) {
-        for (final String exceptionMessage : exceptionMessages) {
-            if (exceptionMessage != null && exceptionMessage.contains(messageContains)) {
-                return true;
-            }
-        }
-        return false;
+        return hasException(e -> e.getMessage() != null && e.getMessage().contains(messageContains));
     }
 
     /**
@@ -99,10 +61,16 @@ public abstract class TaskWrapper extends Thread implements Task {
      * @return
      */
     public boolean hasExceptionType(final Class<? extends Throwable> typeLookingFor) {
-        for (final Class<? extends Throwable> exceptionType : exceptionTypes) {
-            if (exceptionType.equals(typeLookingFor)) {
+        return hasException(e -> e.getClass().equals(typeLookingFor));
+    }
+
+    private boolean hasException(final Predicate<Throwable> condition) {
+        Throwable e = runner == null ? null : runner.getFailure();
+        while (e != null) {
+            if (condition.test(e)) {
                 return true;
             }
+            e = e.getCause();
         }
         return false;
     }
@@ -113,7 +81,7 @@ public abstract class TaskWrapper extends Thread implements Task {
      * @return
      */
     public boolean isSuccess() {
-        return success;
+        return runner != null && runner.isSuccess();
     }
 
     @Override
@@ -127,64 +95,4 @@ public abstract class TaskWrapper extends Thread implements Task {
      * @throws Throwable
      */
     public abstract void toBeCalled() throws Throwable;
-
-    /**
-     * @param handedOver released each time this task pauses or ends
-     */
-    void start(final Semaphore handedOver) {
-        this.handedOver = handedOver;
-        start();
-    }
-
-    void proceed() {
-        turn.release();
-    }
-
-    void pause(final String checkpoint) {
-        this.checkpoint = checkpoint;
-        handedOver.release();
-        turn.acquireUninterruptibly();
-        if (aborted) {
-            throw new OrchestrationException(this + " was aborted");
-        }
-    }
-
-    /**
-     * Ends this task if it is still running or paused.
-     */
-    void abort() {
-        if (finished) {
-            return;
-        }
-        aborted = true;
-        turn.release();
-        interrupt();
-    }
-
-    int countInterruption() {
-        return ++interruptions;
-    }
-
-    Throwable getFailure() {
-        return failure;
-    }
-
-    /**
-     * @return description of the last interruption
-     */
-    String getCheckpoint() {
-        return checkpoint;
-    }
-
-    boolean isFinished() {
-        return finished;
-    }
-
-    private void collectExceptionDataRecursively(Throwable t) {
-        while (t != null) {
-            exceptionMessages.add(t.getMessage());
-            exceptionTypes.add(t.getClass());
-            t = t.getCause();
-        }
-    }
 }

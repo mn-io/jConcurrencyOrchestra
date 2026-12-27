@@ -1,0 +1,141 @@
+package net.mnio.jConcurrencyOrchestra.test;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadFactory;
+
+/**
+ * Executes a task in its own thread, but only when it is its turn.
+ */
+class TaskRunner implements Runnable {
+
+    private final Logger log = LoggerFactory.getLogger(getClass());
+
+    private final Task task;
+
+    private final Thread thread;
+
+    /**
+     * Released to let the task continue.
+     */
+    private final Semaphore turn = new Semaphore(0);
+
+    /**
+     * Released each time the task pauses or ends.
+     */
+    private final Semaphore handedOver = new Semaphore(0);
+
+    private int interruptions;
+
+    private volatile String checkpoint;
+
+    private volatile Throwable failure;
+
+    private volatile boolean finished;
+
+    private volatile boolean aborted;
+
+    TaskRunner(final Task task, final String name, final ThreadFactory threadFactory) {
+        this.task = task;
+        if (task instanceof TaskWrapper wrapper) {
+            wrapper.setRunner(this);
+            thread = wrapper;
+        } else {
+            thread = threadFactory.newThread(this);
+            thread.setName(name);
+        }
+        thread.setDaemon(true); // a blocked task must not keep the JVM alive
+    }
+
+    @Override
+    public void run() {
+        turn.acquireUninterruptibly();
+        try {
+            if (!aborted) {
+                task.toBeCalled();
+            }
+        } catch (final Throwable e) {
+            failure = e;
+            if (!aborted) {
+                log.error("{} failed", this, e);
+            }
+        } finally {
+            finished = true;
+            handedOver.release();
+        }
+    }
+
+    void start() {
+        thread.start();
+    }
+
+    void proceed() {
+        turn.release();
+    }
+
+    Semaphore getHandedOver() {
+        return handedOver;
+    }
+
+    /**
+     * Called by the task itself.
+     */
+    void pause(final String checkpoint) {
+        this.checkpoint = checkpoint;
+        final String suffix = checkpoint == null ? "" : " '" + checkpoint + "'";
+        final int count = ++interruptions;
+        log.info("{}. time for thread - Interruption{} called", count, suffix);
+        handedOver.release();
+        turn.acquireUninterruptibly();
+        if (aborted) {
+            throw new OrchestrationException(this + " was aborted");
+        }
+        log.info("{}. time for thread - Continue from interruption{}", count, suffix);
+    }
+
+    /**
+     * Ends the task if it is still running or paused.
+     */
+    void abort() {
+        if (finished) {
+            return;
+        }
+        aborted = true;
+        turn.release();
+        thread.interrupt();
+    }
+
+    Task getTask() {
+        return task;
+    }
+
+    Thread getThread() {
+        return thread;
+    }
+
+    /**
+     * @return description of the last interruption
+     */
+    String getCheckpoint() {
+        return checkpoint;
+    }
+
+    Throwable getFailure() {
+        return failure;
+    }
+
+    boolean isFinished() {
+        return finished;
+    }
+
+    boolean isSuccess() {
+        return finished && !aborted && failure == null;
+    }
+
+    @Override
+    public String toString() {
+        return thread.getName();
+    }
+}

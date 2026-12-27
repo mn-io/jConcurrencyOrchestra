@@ -46,11 +46,11 @@ public final class Step {
         return task;
     }
 
-    boolean isDone(final TaskWrapper wrapper) {
+    boolean isDone(final TaskRunner runner) {
         return switch (mode) {
             case NEXT -> true;
-            case CHECKPOINT -> !wrapper.isFinished() && checkpoint.equals(wrapper.getCheckpoint());
-            case END -> wrapper.isFinished();
+            case CHECKPOINT -> !runner.isFinished() && checkpoint.equals(runner.getCheckpoint());
+            case END -> runner.isFinished();
         };
     }
 

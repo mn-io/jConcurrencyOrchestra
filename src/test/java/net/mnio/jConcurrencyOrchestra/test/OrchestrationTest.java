@@ -2,11 +2,14 @@ package net.mnio.jConcurrencyOrchestra.test;
 
 import net.mnio.jConcurrencyOrchestra.InterruptService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ThreadFactory;
 
 import static net.mnio.jConcurrencyOrchestra.test.Step.finish;
 import static net.mnio.jConcurrencyOrchestra.test.Step.until;
@@ -113,6 +116,33 @@ public class OrchestrationTest {
             service.interrupt("before-save");
             events.add("save " + name);
         };
+    }
+
+    @Test
+    @EnabledForJreRange(min = JRE.JAVA_21)
+    public void runsTasksInVirtualThreads() throws Exception {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl(Duration.ofSeconds(5), virtualThreadFactory());
+        final Task task1 = () -> {
+            events.add("1 virtual: " + isVirtual());
+            service.interrupt("checkpoint");
+            events.add("1 end");
+        };
+        final Task task2 = () -> events.add("2 virtual: " + isVirtual());
+
+        assertTrue(service.start(until(task1, "checkpoint"), finish(task2), finish(task1)));
+        assertEquals(List.of("1 virtual: true", "2 virtual: true", "1 end"), events);
+    }
+
+    /**
+     * Reflection is needed as long as Java 17 is supported.
+     */
+    private static ThreadFactory virtualThreadFactory() throws ReflectiveOperationException {
+        final Object builder = Thread.class.getMethod("ofVirtual").invoke(null);
+        return (ThreadFactory) Class.forName("java.lang.Thread$Builder").getMethod("factory").invoke(builder);
+    }
+
+    private static boolean isVirtual() throws ReflectiveOperationException {
+        return (boolean) Thread.class.getMethod("isVirtual").invoke(Thread.currentThread());
     }
 
     private static TaskWrapper task(final String name, final Task task) {
