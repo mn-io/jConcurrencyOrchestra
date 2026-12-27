@@ -18,5 +18,7 @@ public class TaskWrapperTest {
         assertFalse(new OrchestratedInterruptServiceImpl().start(task));
         assertFalse(task.hasExceptionMessage("anything"));
         assertTrue(task.hasExceptionType(IllegalStateException.class));
+        assertTrue(task.hasExceptionType(RuntimeException.class));
+        assertFalse(task.hasExceptionType(IllegalArgumentException.class));
     }
 }

@@ -122,6 +122,10 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
     }
 
     private Collection<TaskRunner> run(final Step... runningOrder) throws InterruptedException {
+        if (runners != null) {
+            throw new OrchestrationException("Already started, wait until it is done or use another instance");
+        }
+
         final Map<Task, TaskRunner> runnerByTask = new IdentityHashMap<>();
         final Collection<TaskRunner> all = new LinkedHashSet<>();
         for (final Step step : runningOrder) {

@@ -212,6 +212,26 @@ public class OrchestrationTest {
         assertSame(failure2, e.getSuppressed()[0].getCause());
     }
 
+    @Test
+    public void taskWrapperCanOnlyBeStartedOnce() throws Exception {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final TaskWrapper task = task("once", () -> events.add("once"));
+
+        assertTrue(service.start(task));
+        final OrchestrationException e = assertThrows(OrchestrationException.class, () -> service.start(task));
+        assertTrue(e.getMessage().contains("already started"), e.getMessage());
+    }
+
+    @Test
+    public void cannotBeStartedByItsOwnTask() {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final Task nested = () -> service.start(() -> events.add("never"));
+
+        final OrchestrationException e = assertThrows(OrchestrationException.class, () -> service.startOrFail(nested));
+        assertTrue(e.getCause().getMessage().contains("Already started"), e.getCause().getMessage());
+        assertTrue(events.isEmpty());
+    }
+
     private static TaskWrapper task(final String name, final Task task) {
         return new TaskWrapper(name) {
             @Override

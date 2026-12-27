@@ -47,6 +47,9 @@ class TaskRunner implements Runnable {
     TaskRunner(final Task task, final String name, final ThreadFactory threadFactory) {
         this.task = task;
         if (task instanceof TaskWrapper wrapper) {
+            if (wrapper.getState() != Thread.State.NEW) {
+                throw new OrchestrationException(wrapper + " was already started, create a new one for each start");
+            }
             wrapper.setRunner(this);
             thread = wrapper;
         } else {

@@ -54,14 +54,14 @@ public abstract class TaskWrapper extends Thread implements Task {
     }
 
     /**
-     * True if exception type is matching any exception thrown.
+     * True if any exception thrown is of this type or a subtype.
      * It will search recursively within stack trace.
      *
      * @param typeLookingFor
      * @return
      */
     public boolean hasExceptionType(final Class<? extends Throwable> typeLookingFor) {
-        return hasException(e -> e.getClass().equals(typeLookingFor));
+        return hasException(typeLookingFor::isInstance);
     }
 
     private boolean hasException(final Predicate<Throwable> condition) {
