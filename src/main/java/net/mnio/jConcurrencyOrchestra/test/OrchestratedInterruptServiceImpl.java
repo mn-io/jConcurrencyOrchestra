@@ -8,10 +8,10 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -21,6 +21,8 @@ import java.util.stream.Stream;
 public class OrchestratedInterruptServiceImpl implements InterruptService {
 
     private final Logger log = LoggerFactory.getLogger(getClass());
+
+    private static final Duration CLEANUP_TIMEOUT = Duration.ofSeconds(1);
 
     private final Duration timeout;
 
@@ -103,7 +105,7 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
             }
         } finally {
             runners = null;
-            all.forEach(TaskRunner::abort);
+            abort(all);
         }
 
         if (misuse != null) {
@@ -119,10 +121,25 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
                 throw new OrchestrationException(runner + " has already ended, cannot run it" + (step.toString().isEmpty() ? " again" : step), runner.getFailure());
             }
             runner.proceed();
-            if (!runner.getHandedOver().tryAcquire(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+            if (!runner.awaitHandover(deadline - System.nanoTime())) {
                 throw new OrchestrationException(runner + " did not complete its step" + step + " within " + timeout + ", it is blocked, too slow or interrupts endlessly:" + stackTrace(runner));
             }
         } while (!step.isDone(runner));
+    }
+
+    /**
+     * Paused tasks clean up one after another, so that they do not disturb each other or whatever follows after start().
+     */
+    private void abort(final Collection<TaskRunner> all) {
+        final List<TaskRunner> unfinished = all.stream().filter(runner -> !runner.isFinished()).toList();
+        unfinished.stream().filter(TaskRunner::isRunning).forEach(TaskRunner::abort);
+        for (final TaskRunner runner : unfinished) {
+            if (!runner.isRunning()) {
+                runner.abort();
+                runner.join(CLEANUP_TIMEOUT);
+            }
+        }
+        unfinished.forEach(runner -> runner.join(CLEANUP_TIMEOUT));
     }
 
     private static String stackTrace(final TaskRunner runner) {

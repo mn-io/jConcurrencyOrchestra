@@ -158,6 +158,31 @@ public class OrchestrationTest {
                 assertThrows(OrchestrationException.class, () -> service.start(finish(retriesForever))));
     }
 
+    @Test
+    public void pausedTasksCleanUpBeforeStartReturns() {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final Task task1 = cleansUp("1", service);
+        final Task task2 = cleansUp("2", service);
+        final Task ends = () -> {
+        };
+
+        assertThrows(OrchestrationException.class, () -> service.start(task1, task2, ends, ends));
+        assertEquals(List.of("1 begin", "1 end, interrupted: false", "2 begin", "2 end, interrupted: false"), events);
+    }
+
+    private Task cleansUp(final String name, final InterruptService service) {
+        return () -> {
+            try {
+                service.interrupt();
+            } finally {
+                events.add(name + " begin");
+                final boolean interrupted = Thread.currentThread().isInterrupted();
+                Thread.sleep(50); // cleaning up takes some time
+                events.add(name + " end, interrupted: " + interrupted);
+            }
+        };
+    }
+
     private static TaskWrapper task(final String name, final Task task) {
         return new TaskWrapper(name) {
             @Override

@@ -3,8 +3,10 @@ package net.mnio.jConcurrencyOrchestra.test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Executes a task in its own thread, but only when it is its turn.
@@ -26,6 +28,11 @@ class TaskRunner implements Runnable {
      * Released each time the task pauses or ends.
      */
     private final Semaphore handedOver = new Semaphore(0);
+
+    /**
+     * Only used by the orchestrating thread.
+     */
+    private boolean running;
 
     private int interruptions;
 
@@ -72,11 +79,25 @@ class TaskRunner implements Runnable {
     }
 
     void proceed() {
+        running = true;
         turn.release();
     }
 
-    Semaphore getHandedOver() {
-        return handedOver;
+    /**
+     * @return true if the task has paused or ended in time
+     */
+    boolean awaitHandover(final long nanos) throws InterruptedException {
+        if (handedOver.tryAcquire(nanos, TimeUnit.NANOSECONDS)) {
+            running = false;
+        }
+        return !running;
+    }
+
+    /**
+     * @return true if it is the turn of the task and it has not handed over yet
+     */
+    boolean isRunning() {
+        return running;
     }
 
     /**
@@ -96,15 +117,22 @@ class TaskRunner implements Runnable {
     }
 
     /**
-     * Ends the task if it is still running or paused.
+     * Ends the task. Its thread is only interrupted if it does not wait for its turn, otherwise its clean up, e.g. a rollback, could fail.
      */
     void abort() {
-        if (finished) {
-            return;
-        }
         aborted = true;
+        if (running) {
+            thread.interrupt();
+        }
         turn.release();
-        thread.interrupt();
+    }
+
+    void join(final Duration timeout) {
+        try {
+            thread.join(timeout.toMillis());
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     Task getTask() {
