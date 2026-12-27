@@ -26,4 +26,39 @@ public class OrchestrationTest {
 
         assertTimeout(Duration.ofSeconds(2), () -> assertTrue(service.start(task)));
     }
+
+    @Test
+    public void failsIfTaskNeedsLockOfPausedTask() {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl(Duration.ofMillis(200));
+        final Object lock = new Object();
+        final TaskWrapper holdsLock = task("holds-lock", () -> {
+            synchronized (lock) {
+                service.interrupt();
+                events.add("must not continue after abort");
+            }
+        });
+        final TaskWrapper needsLock = task("needs-lock", () -> {
+            synchronized (lock) {
+                events.add("got lock");
+            }
+        });
+
+        final OrchestrationException e = assertThrows(OrchestrationException.class, () -> service.start(holdsLock, needsLock, holdsLock));
+
+        assertTrue(e.getMessage().contains("needs-lock"), e.getMessage());
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
+            holdsLock.join();
+            needsLock.join();
+        });
+        assertEquals(List.of("got lock"), events);
+    }
+
+    private static TaskWrapper task(final String name, final Task task) {
+        return new TaskWrapper(name) {
+            @Override
+            public void toBeCalled() throws Throwable {
+                task.toBeCalled();
+            }
+        };
+    }
 }

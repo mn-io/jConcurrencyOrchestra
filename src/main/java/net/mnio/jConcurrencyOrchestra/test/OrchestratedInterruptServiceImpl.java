@@ -4,6 +4,7 @@ import net.mnio.jConcurrencyOrchestra.InterruptService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.IdentityHashMap;
@@ -11,7 +12,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Runs tasks in a given order, only one at a time. A task hands over whenever it calls {@link #interrupt(String)} or ends.
@@ -20,7 +23,23 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
 
     private final Logger log = LoggerFactory.getLogger(getClass());
 
+    private final Duration timeout;
+
     private volatile Collection<TaskWrapper> tasks;
+
+    /**
+     * Uses a timeout of 30 seconds.
+     */
+    public OrchestratedInterruptServiceImpl() {
+        this(Duration.ofSeconds(30));
+    }
+
+    /**
+     * @param timeout how long a task may run until it has to interrupt or end
+     */
+    public OrchestratedInterruptServiceImpl(final Duration timeout) {
+        this.timeout = timeout;
+    }
 
     /**
      * Executes all tasks in given order.
@@ -30,6 +49,7 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
      * @param runningOrder
      * @return true if all tasks ran successfully
      * @throws InterruptedException
+     * @throws OrchestrationException if a task neither interrupts nor ends in time, e.g. as it needs a lock of a paused task
      */
     public boolean start(final Task... runningOrder) throws InterruptedException {
         final List<TaskWrapper> order = wrap(runningOrder);
@@ -54,6 +74,7 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
             }
         } finally {
             tasks = null;
+            all.forEach(TaskWrapper::abort);
         }
 
         return all.stream().allMatch(TaskWrapper::isSuccess);
@@ -64,7 +85,10 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
             return;
         }
         task.proceed();
-        handedOver.acquire();
+        if (!handedOver.tryAcquire(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+            final String stack = Stream.of(task.getStackTrace()).map(e -> "\n\tat " + e).collect(Collectors.joining());
+            throw new OrchestrationException(task + " did neither interrupt nor end within " + timeout + ", it is blocked or too slow:" + stack);
+        }
     }
 
     /**

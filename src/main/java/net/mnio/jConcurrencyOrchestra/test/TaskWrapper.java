@@ -25,6 +25,8 @@ public abstract class TaskWrapper extends Thread implements Task {
 
     private volatile boolean finished;
 
+    private volatile boolean aborted;
+
     /**
      * Creates thread with given name as suffix
      *
@@ -32,6 +34,7 @@ public abstract class TaskWrapper extends Thread implements Task {
      */
     public TaskWrapper(final String name) {
         setName(getName() + "-Task-" + name);
+        setDaemon(true); // a blocked task must not keep the JVM alive
     }
 
 
@@ -49,12 +52,18 @@ public abstract class TaskWrapper extends Thread implements Task {
     @Override
     public void run() {
         turn.acquireUninterruptibly();
+        if (aborted) {
+            return;
+        }
+
         try {
             toBeCalled();
             success = true;
         } catch (final Throwable e) {
             collectExceptionDataRecursively(e);
-            e.printStackTrace();
+            if (!aborted) {
+                e.printStackTrace();
+            }
         } finally {
             finished = true;
             handedOver.release();
@@ -129,6 +138,21 @@ public abstract class TaskWrapper extends Thread implements Task {
     void pause() {
         handedOver.release();
         turn.acquireUninterruptibly();
+        if (aborted) {
+            throw new OrchestrationException(this + " was aborted");
+        }
+    }
+
+    /**
+     * Ends this task if it is still running or paused.
+     */
+    void abort() {
+        if (finished) {
+            return;
+        }
+        aborted = true;
+        turn.release();
+        interrupt();
     }
 
     int countInterruption() {
