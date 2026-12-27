@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -71,6 +72,15 @@ public class OrchestrationTest {
 
         final OrchestrationException e = assertThrows(OrchestrationException.class, () -> service.start(fails, fails));
         assertSame(failure, e.getCause());
+    }
+
+    @Test
+    public void failsIfChildThreadInterrupts() {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final Task swallowsException = () -> CompletableFuture.runAsync(service::interrupt).exceptionally(e -> null).join();
+
+        final OrchestrationException e = assertThrows(OrchestrationException.class, () -> service.start(swallowsException));
+        assertTrue(e.getMessage().contains("not a task"), e.getMessage());
     }
 
     private static TaskWrapper task(final String name, final Task task) {

@@ -27,6 +27,8 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
 
     private volatile Collection<TaskWrapper> tasks;
 
+    private volatile OrchestrationException misuse;
+
     /**
      * Uses a timeout of 30 seconds.
      */
@@ -49,7 +51,7 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
      * @param runningOrder
      * @return true if all tasks ran successfully
      * @throws InterruptedException
-     * @throws OrchestrationException if a task has already ended when it is its turn or if a task neither interrupts nor ends in time, e.g. as it needs a lock of a paused task
+     * @throws OrchestrationException if another thread than a task interrupts, if a task has already ended when it is its turn or if a task neither interrupts nor ends in time, e.g. as it needs a lock of a paused task
      */
     public boolean start(final Task... runningOrder) throws InterruptedException {
         final List<TaskWrapper> order = wrap(runningOrder);
@@ -57,6 +59,7 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
 
         final Collection<TaskWrapper> all = new LinkedHashSet<>(order);
         final Semaphore handedOver = new Semaphore(0);
+        misuse = null;
         tasks = all;
         try {
             for (final TaskWrapper task : all) {
@@ -77,6 +80,9 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
             all.forEach(TaskWrapper::abort);
         }
 
+        if (misuse != null) {
+            throw misuse;
+        }
         return all.stream().allMatch(TaskWrapper::isSuccess);
     }
 
@@ -101,13 +107,17 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
             throw new IllegalStateException("Cannot execute without start() call first.");
         }
 
-        if (Thread.currentThread() instanceof TaskWrapper task && running.contains(task)) {
-            final String suffix = description == null ? "" : " '" + description + "'";
-            final int count = task.countInterruption();
-            log.info("{}. time for thread - Interruption{} called", count, suffix);
-            task.pause();
-            log.info("{}. time for thread - Continue from interruption{}", count, suffix);
+        if (!(Thread.currentThread() instanceof TaskWrapper task) || !running.contains(task)) {
+            // kept for start() as the exception might get lost in the other thread
+            misuse = new OrchestrationException("Interruption called by " + Thread.currentThread() + " which is not a task, e.g. as a task started it");
+            throw misuse;
         }
+
+        final String suffix = description == null ? "" : " '" + description + "'";
+        final int count = task.countInterruption();
+        log.info("{}. time for thread - Interruption{} called", count, suffix);
+        task.pause();
+        log.info("{}. time for thread - Continue from interruption{}", count, suffix);
     }
 
     private static List<TaskWrapper> wrap(final Task... runningOrder) {
