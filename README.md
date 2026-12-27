@@ -16,6 +16,29 @@ A more realistic use case can be seen in my [spring boot setup repository](https
 shows how InterruptService is used within spring environment.
 
 
+### Usage
+
+```java
+final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl(Duration.ofSeconds(10));
+
+final Task update = () -> userService.update(user);  // calls service.interrupt("before-save")
+final Task delete = () -> userService.delete(user);
+
+final boolean success = service.start(
+        until(update, "before-save"), // pause just before saving
+        finish(delete),               // run completely in the meantime
+        finish(update));              // continue
+```
+
+| Step                      | Runs the task until                   |
+| ------------------------- | ------------------------------------- |
+| `until(task, "name")`     | the interruption with this description |
+| `next(task)` or `task`    | the next interruption                 |
+| `finish(task)`            | its end                               |
+
+The interruption does not need to be part of production code, a test can wrap a dependency instead, see the spring boot repository above.
+
+
 ## Understanding
 
 Code and tests including comments and output is desired to be self explaining. __Please contact me__ or __create a pull request__ in case anything is not clear or can be improved.
@@ -129,3 +152,12 @@ As Task1  has finished, Task2 con continue ....
 
 Exceptions can occur and shall not interfere our tests. They are logged and can be verified after completion.
 `OrchestratedInterruptServiceImpl.start()` returns a boolean, which gives a quick hint whether everything was OK.
+
+
+### Failures
+
+`start()` throws an `OrchestrationException` if tasks cannot run as defined:
+
+- a task neither interrupts nor ends in time (30 seconds by default), e.g. because it needs a lock which is held by a paused task
+- a task has already ended but is in running order again, or it ends without reaching its checkpoint
+- `interrupt()` is called by a thread which is not a task, e.g. by asynchronous code
