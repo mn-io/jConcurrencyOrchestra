@@ -103,6 +103,11 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
                     execute(Step.finish(runner.getTask()), runner);
                 }
             }
+        } catch (final OrchestrationException e) {
+            if (misuse != null) {
+                e.addSuppressed(misuse); // probably the reason
+            }
+            throw e;
         } finally {
             runners = null;
             abort(all);

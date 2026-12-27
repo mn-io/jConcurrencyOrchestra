@@ -183,6 +183,16 @@ public class OrchestrationTest {
         };
     }
 
+    @Test
+    public void reportsChildThreadIfCheckpointIsNotReached() {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final Task task = () -> CompletableFuture.runAsync(() -> service.interrupt("checkpoint")).exceptionally(e -> null).join();
+
+        final OrchestrationException e = assertThrows(OrchestrationException.class, () -> service.start(until(task, "checkpoint")));
+        assertTrue(e.getMessage().contains("until 'checkpoint'"), e.getMessage());
+        assertTrue(e.getSuppressed()[0].getMessage().contains("not a task"), e.getSuppressed()[0].getMessage());
+    }
+
     private static TaskWrapper task(final String name, final Task task) {
         return new TaskWrapper(name) {
             @Override
