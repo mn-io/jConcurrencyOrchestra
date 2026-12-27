@@ -66,7 +66,7 @@ public abstract class TaskWrapper extends Thread implements Task {
      */
     public boolean hasExceptionMessage(final String messageContains) {
         for (final String exceptionMessage : exceptionMessages) {
-            if (exceptionMessage.contains(messageContains)) {
+            if (exceptionMessage != null && exceptionMessage.contains(messageContains)) {
                 return true;
             }
         }
