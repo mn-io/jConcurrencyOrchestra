@@ -9,10 +9,10 @@ Allows concurrency testing to verify how your program behaves on (triggered) rac
 ## Get started
 
 Code is the best documentation and therefore start at the given unit tests in 
-[OrchestratedInterruptServiceImplTest.java](https://github.com/mn-io/jConcurrencyOrchestra/blob/master/src/test/java/net/mnio/jConcurrencyOrchestra/test/OrchestratedInterruptServiceImplTest.java)
+[OrchestratedInterruptServiceImplTest.java](https://github.com/mn-io/jConcurrencyOrchestra/blob/main/src/test/java/net/mnio/jConcurrencyOrchestra/test/OrchestratedInterruptServiceImplTest.java)
 
 A more realistic use case can be seen in my [spring boot setup repository](https://github.com/mn-io/spring-booter/#Concurrency).
-[UserControllerConcurrencyTest.java](https://github.com/mn-io/spring-booter/blob/master/src/test/java/net/mnio/springbooter/controller/UserControllerConcurrencyTest.java)
+[UserControllerConcurrencyTest.java](https://github.com/mn-io/spring-booter/blob/main/src/test/java/net/mnio/springbooter/controller/UserControllerConcurrencyTest.java)
 shows how InterruptService is used within spring environment.
 
 
@@ -22,7 +22,7 @@ Code and tests including comments and output is desired to be self explaining. _
 
 ### Demo Service
 
-First understand what our demo service in [MyService.java](https://github.com/mn-io/jConcurrencyOrchestra/blob/master/src/test/java/net/mnio/jConcurrencyOrchestra/test/MyService.java)
+First understand what our demo service in [MyService.java](https://github.com/mn-io/jConcurrencyOrchestra/blob/main/src/test/java/net/mnio/jConcurrencyOrchestra/test/MyService.java)
 is desired to do.
 
 1. Prints and appends to results: **CurrentThreadName**-Task-**TaskName** => 1
@@ -37,12 +37,12 @@ is desired to do.
 ### What is expected
 
 Our first unit test (`happyPathJava7`) in 
-[OrchestratedInterruptServiceImplTest](https://github.com/mn-io/jConcurrencyOrchestra/blob/master/src/test/java/net/mnio/jConcurrencyOrchestra/test/OrchestratedInterruptServiceImplTest.java)
+[OrchestratedInterruptServiceImplTest](https://github.com/mn-io/jConcurrencyOrchestra/blob/main/src/test/java/net/mnio/jConcurrencyOrchestra/test/OrchestratedInterruptServiceImplTest.java)
 creates two tasks, which run the same service in parallel. 
 
 
 The member `result` in 
-[MyService.java](https://github.com/mn-io/jConcurrencyOrchestra/blob/master/src/test/java/net/mnio/jConcurrencyOrchestra/test/MyService.java) 
+[MyService.java](https://github.com/mn-io/jConcurrencyOrchestra/blob/main/src/test/java/net/mnio/jConcurrencyOrchestra/test/MyService.java) 
 is shared between different threads. Normally we could not guarantee a certain order of results collected. 
 But as we interrupt after each step and let only one thread work at a time, we can control what happens.
 
