@@ -97,6 +97,15 @@ class TaskRunner implements Runnable {
     }
 
     /**
+     * A task which was blocked might have paused in the meantime.
+     */
+    void checkHandover() {
+        if (handedOver.tryAcquire()) {
+            running = false;
+        }
+    }
+
+    /**
      * @return true if it is the turn of the task and it has not handed over yet
      */
     boolean isRunning() {

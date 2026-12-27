@@ -10,9 +10,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static net.mnio.jConcurrencyOrchestra.test.Step.finish;
 import static net.mnio.jConcurrencyOrchestra.test.Step.until;
+import static net.mnio.jConcurrencyOrchestra.test.Step.untilBlocked;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -230,6 +232,60 @@ public class OrchestrationTest {
         final OrchestrationException e = assertThrows(OrchestrationException.class, () -> service.startOrFail(nested));
         assertTrue(e.getCause().getMessage().contains("Already started"), e.getCause().getMessage());
         assertTrue(events.isEmpty());
+    }
+
+    @Test
+    public void taskWaitsForLockOfPausedTask() throws Exception {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final ReentrantLock lock = new ReentrantLock();
+        final Task task1 = withLock("1", lock, service);
+        final Task task2 = withLock("2", lock, service);
+
+        service.startOrFail(until(task1, "locked"), untilBlocked(task2), finish(task1), until(task2, "locked"), finish(task2));
+        assertEquals(List.of("1 locked", "1 unlocks", "2 locked", "2 unlocks"), events);
+    }
+
+    @Test
+    public void blockedTaskMayEndBeforeItsNextStep() throws Exception {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final CompletableFuture<Void> isReady = new CompletableFuture<>();
+        final CompletableFuture<Void> hasContinued = new CompletableFuture<>();
+        final Task waits = () -> {
+            isReady.join();
+            hasContinued.complete(null);
+        };
+        final Task completes = () -> {
+            isReady.complete(null);
+            hasContinued.join();
+        };
+
+        service.startOrFail(untilBlocked(waits), finish(completes), finish(waits));
+    }
+
+    @Test
+    public void failsIfTaskIsNotBlocked() {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+
+        final OrchestrationException ended = assertThrows(OrchestrationException.class,
+                () -> service.start(untilBlocked(() -> events.add("not blocked"))));
+        assertTrue(ended.getMessage().contains("has ended"), ended.getMessage());
+
+        final OrchestrationException paused = assertThrows(OrchestrationException.class,
+                () -> service.start(untilBlocked(() -> service.interrupt("checkpoint"))));
+        assertTrue(paused.getMessage().contains("'checkpoint'"), paused.getMessage());
+    }
+
+    private Task withLock(final String name, final ReentrantLock lock, final InterruptService service) {
+        return () -> {
+            lock.lock();
+            try {
+                events.add(name + " locked");
+                service.interrupt("locked");
+                events.add(name + " unlocks");
+            } finally {
+                lock.unlock();
+            }
+        };
     }
 
     private static TaskWrapper task(final String name, final Task task) {

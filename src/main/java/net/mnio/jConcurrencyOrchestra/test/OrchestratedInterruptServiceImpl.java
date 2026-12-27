@@ -164,16 +164,36 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
     }
 
     private void execute(final Step step, final TaskRunner runner) throws InterruptedException {
+        if (step.getBlockedAfter().isPresent()) {
+            executeUntilBlocked(step, runner);
+            return;
+        }
+
         final long deadline = System.nanoTime() + timeout.toNanos();
         do {
-            if (runner.isFinished()) {
-                throw new OrchestrationException(runner + " has already ended, cannot run it" + (step.toString().isEmpty() ? " again" : step), runner.getFailure());
-            }
-            runner.proceed();
+            proceed(step, runner);
             if (!runner.awaitHandover(deadline - System.nanoTime())) {
                 throw new OrchestrationException(runner + " did not complete its step" + step + " within " + timeout + ", it is blocked, too slow or interrupts endlessly:" + stackTrace(runner));
             }
         } while (!step.isDone(runner));
+    }
+
+    private void executeUntilBlocked(final Step step, final TaskRunner runner) throws InterruptedException {
+        proceed(step, runner);
+        if (runner.awaitHandover(step.getBlockedAfter().orElseThrow().toNanos())) {
+            final String reached = runner.isFinished() ? "ended" : "reached interruption '" + runner.getCheckpoint() + "'";
+            throw new OrchestrationException(runner + " was expected to be blocked but has " + reached, runner.getFailure());
+        }
+    }
+
+    private void proceed(final Step step, final TaskRunner runner) {
+        if (runner.isRunning()) {
+            return; // was blocked before
+        }
+        if (runner.isFinished()) {
+            throw new OrchestrationException(runner + " has already ended, cannot run it" + (step.toString().isEmpty() ? " again" : step), runner.getFailure());
+        }
+        runner.proceed();
     }
 
     /**
@@ -181,6 +201,7 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
      */
     private void abort(final Collection<TaskRunner> all) {
         final List<TaskRunner> unfinished = all.stream().filter(runner -> !runner.isFinished()).toList();
+        unfinished.forEach(TaskRunner::checkHandover);
         unfinished.stream().filter(TaskRunner::isRunning).forEach(TaskRunner::abort);
         for (final TaskRunner runner : unfinished) {
             if (!runner.isRunning()) {
