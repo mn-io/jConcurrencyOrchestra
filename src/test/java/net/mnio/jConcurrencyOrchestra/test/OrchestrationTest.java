@@ -193,6 +193,25 @@ public class OrchestrationTest {
         assertTrue(e.getSuppressed()[0].getMessage().contains("not a task"), e.getSuppressed()[0].getMessage());
     }
 
+    @Test
+    public void startOrFailReportsAllFailures() throws Exception {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final AssertionError failure1 = new AssertionError("1");
+        final AssertionError failure2 = new AssertionError("2");
+        final Task fails1 = () -> {
+            throw failure1;
+        };
+        final Task fails2 = () -> {
+            throw failure2;
+        };
+
+        service.startOrFail(finish(() -> events.add("works")));
+        final OrchestrationException e = assertThrows(OrchestrationException.class, () -> service.startOrFail(fails1, fails2));
+
+        assertSame(failure1, e.getCause());
+        assertSame(failure2, e.getSuppressed()[0].getCause());
+    }
+
     private static TaskWrapper task(final String name, final Task task) {
         return new TaskWrapper(name) {
             @Override

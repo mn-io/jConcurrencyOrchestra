@@ -82,6 +82,46 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
      * @throws OrchestrationException see {@link #start(Task...)}, also if a task ends without reaching its checkpoint
      */
     public boolean start(final Step... runningOrder) throws InterruptedException {
+        return run(runningOrder).stream().allMatch(TaskRunner::isSuccess);
+    }
+
+    /**
+     * Same as {@link #start(Task...)}, but does not hide why a task failed.
+     *
+     * @param runningOrder
+     * @throws InterruptedException
+     * @throws OrchestrationException see {@link #start(Task...)}, also if a task throws an exception, which is the cause then
+     */
+    public void startOrFail(final Task... runningOrder) throws InterruptedException {
+        startOrFail(Stream.of(runningOrder).map(Step::next).toArray(Step[]::new));
+    }
+
+    /**
+     * Same as {@link #start(Step...)}, but does not hide why a task failed.
+     *
+     * @param runningOrder
+     * @throws InterruptedException
+     * @throws OrchestrationException see {@link #start(Step...)}, also if a task throws an exception, which is the cause then
+     */
+    public void startOrFail(final Step... runningOrder) throws InterruptedException {
+        OrchestrationException exception = null;
+        for (final TaskRunner runner : run(runningOrder)) {
+            if (runner.isSuccess()) {
+                continue;
+            }
+            final OrchestrationException failed = new OrchestrationException(runner + " failed", runner.getFailure());
+            if (exception == null) {
+                exception = failed;
+            } else {
+                exception.addSuppressed(failed);
+            }
+        }
+        if (exception != null) {
+            throw exception;
+        }
+    }
+
+    private Collection<TaskRunner> run(final Step... runningOrder) throws InterruptedException {
         final Map<Task, TaskRunner> runnerByTask = new IdentityHashMap<>();
         final Collection<TaskRunner> all = new LinkedHashSet<>();
         for (final Step step : runningOrder) {
@@ -116,7 +156,7 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
         if (misuse != null) {
             throw misuse;
         }
-        return all.stream().allMatch(TaskRunner::isSuccess);
+        return all;
     }
 
     private void execute(final Step step, final TaskRunner runner) throws InterruptedException {
