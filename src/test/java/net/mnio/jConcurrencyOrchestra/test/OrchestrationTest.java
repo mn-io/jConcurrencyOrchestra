@@ -145,6 +145,19 @@ public class OrchestrationTest {
         return (boolean) Thread.class.getMethod("isVirtual").invoke(Thread.currentThread());
     }
 
+    @Test
+    public void failsIfTaskInterruptsEndlessly() {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl(Duration.ofMillis(200));
+        final Task retriesForever = () -> {
+            while (true) {
+                service.interrupt("retry");
+            }
+        };
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () ->
+                assertThrows(OrchestrationException.class, () -> service.start(finish(retriesForever))));
+    }
+
     private static TaskWrapper task(final String name, final Task task) {
         return new TaskWrapper(name) {
             @Override

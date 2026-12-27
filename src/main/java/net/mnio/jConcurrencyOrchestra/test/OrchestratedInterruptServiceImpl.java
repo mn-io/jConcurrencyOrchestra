@@ -38,14 +38,14 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
     }
 
     /**
-     * @param timeout how long a task may run until it has to interrupt or end
+     * @param timeout how long a task may run for each step, including all interruptions it passes
      */
     public OrchestratedInterruptServiceImpl(final Duration timeout) {
         this(timeout, Executors.defaultThreadFactory());
     }
 
     /**
-     * @param timeout       how long a task may run until it has to interrupt or end
+     * @param timeout       how long a task may run for each step, including all interruptions it passes
      * @param threadFactory creates the thread of each task, e.g. {@code Thread.ofVirtual().factory()}.
      *                      Not used for a {@link TaskWrapper}, which is a thread itself.
      */
@@ -62,7 +62,7 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
      * @param runningOrder
      * @return true if all tasks ran successfully
      * @throws InterruptedException
-     * @throws OrchestrationException if another thread than a task interrupts, if a task has already ended when it is its turn or if a task neither interrupts nor ends in time, e.g. as it needs a lock of a paused task
+     * @throws OrchestrationException if another thread than a task interrupts, if a task has already ended when it is its turn or if a task does not complete its step in time, e.g. as it needs a lock of a paused task
      */
     public boolean start(final Task... runningOrder) throws InterruptedException {
         return start(Stream.of(runningOrder).map(Step::next).toArray(Step[]::new));
@@ -113,13 +113,14 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
     }
 
     private void execute(final Step step, final TaskRunner runner) throws InterruptedException {
+        final long deadline = System.nanoTime() + timeout.toNanos();
         do {
             if (runner.isFinished()) {
                 throw new OrchestrationException(runner + " has already ended, cannot run it" + (step.toString().isEmpty() ? " again" : step), runner.getFailure());
             }
             runner.proceed();
-            if (!runner.getHandedOver().tryAcquire(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
-                throw new OrchestrationException(runner + " did neither interrupt nor end within " + timeout + ", it is blocked or too slow:" + stackTrace(runner));
+            if (!runner.getHandedOver().tryAcquire(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                throw new OrchestrationException(runner + " did not complete its step" + step + " within " + timeout + ", it is blocked, too slow or interrupts endlessly:" + stackTrace(runner));
             }
         } while (!step.isDone(runner));
     }
