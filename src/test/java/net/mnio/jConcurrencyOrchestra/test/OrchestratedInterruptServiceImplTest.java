@@ -1,13 +1,13 @@
 package net.mnio.jConcurrencyOrchestra.test;
 
 import net.mnio.jConcurrencyOrchestra.InterruptService;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.List;
 
 import static net.mnio.jConcurrencyOrchestra.test.OrchestratedInterruptServiceImplTest.MyThrowExceptionTask.MSG;
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class OrchestratedInterruptServiceImplTest {
 
