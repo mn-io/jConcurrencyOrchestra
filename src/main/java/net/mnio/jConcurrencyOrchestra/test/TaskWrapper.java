@@ -3,8 +3,7 @@ package net.mnio.jConcurrencyOrchestra.test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-
-import static java.lang.String.format;
+import java.util.concurrent.Semaphore;
 
 
 /**
@@ -16,9 +15,15 @@ public abstract class TaskWrapper extends Thread implements Task {
 
     private List<Class<? extends Throwable>> exceptionTypes = new ArrayList<>();
 
-    private boolean success;
+    private final Semaphore turn = new Semaphore(0);
 
-    private boolean isWaiting;
+    private Semaphore handedOver;
+
+    private int interruptions;
+
+    private volatile boolean success;
+
+    private volatile boolean finished;
 
     /**
      * Creates thread with given name as suffix
@@ -38,22 +43,21 @@ public abstract class TaskWrapper extends Thread implements Task {
     }
 
     /**
-     * Starts and waits immediately until notified to execute {@link #toBeCalled()}.
+     * Waits for its first turn to execute {@link #toBeCalled()}.
      * Records status and exceptions.
      */
     @Override
-    public synchronized void run() {
-        try {
-            doWait();
-        } catch (final InterruptedException ignore) {
-        }
-
+    public void run() {
+        turn.acquireUninterruptibly();
         try {
             toBeCalled();
             success = true;
         } catch (final Throwable e) {
             collectExceptionDataRecursively(e);
             e.printStackTrace();
+        } finally {
+            finished = true;
+            handedOver.release();
         }
     }
 
@@ -100,7 +104,7 @@ public abstract class TaskWrapper extends Thread implements Task {
 
     @Override
     public String toString() {
-        return format("%s is waiting: %s", getName(), isWaiting);
+        return getName();
     }
 
     /**
@@ -110,18 +114,29 @@ public abstract class TaskWrapper extends Thread implements Task {
      */
     public abstract void toBeCalled() throws Throwable;
 
-    synchronized void doWait() throws InterruptedException {
-        isWaiting = true;
-        wait();
+    /**
+     * @param handedOver released each time this task pauses or ends
+     */
+    void start(final Semaphore handedOver) {
+        this.handedOver = handedOver;
+        start();
     }
 
-    synchronized void doNotify() {
-        isWaiting = false;
-        notifyAll();
+    void proceed() {
+        turn.release();
     }
 
-    synchronized boolean isWaiting() {
-        return isWaiting;
+    void pause() {
+        handedOver.release();
+        turn.acquireUninterruptibly();
+    }
+
+    int countInterruption() {
+        return ++interruptions;
+    }
+
+    boolean isFinished() {
+        return finished;
     }
 
     private void collectExceptionDataRecursively(Throwable t) {
