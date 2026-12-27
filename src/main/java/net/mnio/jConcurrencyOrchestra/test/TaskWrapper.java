@@ -23,6 +23,8 @@ public abstract class TaskWrapper extends Thread implements Task {
 
     private volatile boolean success;
 
+    private volatile Throwable failure;
+
     private volatile boolean finished;
 
     private volatile boolean aborted;
@@ -60,6 +62,7 @@ public abstract class TaskWrapper extends Thread implements Task {
             toBeCalled();
             success = true;
         } catch (final Throwable e) {
+            failure = e;
             collectExceptionDataRecursively(e);
             if (!aborted) {
                 e.printStackTrace();
@@ -157,6 +160,10 @@ public abstract class TaskWrapper extends Thread implements Task {
 
     int countInterruption() {
         return ++interruptions;
+    }
+
+    Throwable getFailure() {
+        return failure;
     }
 
     boolean isFinished() {

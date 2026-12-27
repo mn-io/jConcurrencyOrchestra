@@ -53,6 +53,26 @@ public class OrchestrationTest {
         assertEquals(List.of("got lock"), events);
     }
 
+    @Test
+    public void failsIfTaskEndsBeforeRunningOrder() {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final Task ends = () -> events.add("ends");
+
+        assertThrows(OrchestrationException.class, () -> service.start(ends, ends));
+    }
+
+    @Test
+    public void reportsWhyTaskEndedTooEarly() {
+        final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServiceImpl();
+        final IllegalStateException failure = new IllegalStateException("expected");
+        final Task fails = () -> {
+            throw failure;
+        };
+
+        final OrchestrationException e = assertThrows(OrchestrationException.class, () -> service.start(fails, fails));
+        assertSame(failure, e.getCause());
+    }
+
     private static TaskWrapper task(final String name, final Task task) {
         return new TaskWrapper(name) {
             @Override

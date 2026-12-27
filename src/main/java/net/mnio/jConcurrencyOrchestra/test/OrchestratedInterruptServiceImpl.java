@@ -49,7 +49,7 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
      * @param runningOrder
      * @return true if all tasks ran successfully
      * @throws InterruptedException
-     * @throws OrchestrationException if a task neither interrupts nor ends in time, e.g. as it needs a lock of a paused task
+     * @throws OrchestrationException if a task has already ended when it is its turn or if a task neither interrupts nor ends in time, e.g. as it needs a lock of a paused task
      */
     public boolean start(final Task... runningOrder) throws InterruptedException {
         final List<TaskWrapper> order = wrap(runningOrder);
@@ -82,7 +82,7 @@ public class OrchestratedInterruptServiceImpl implements InterruptService {
 
     private void proceed(final TaskWrapper task, final Semaphore handedOver) throws InterruptedException {
         if (task.isFinished()) {
-            return;
+            throw new OrchestrationException(task + " is in running order again but has already ended", task.getFailure());
         }
         task.proceed();
         if (!handedOver.tryAcquire(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
