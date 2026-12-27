@@ -24,7 +24,7 @@ final OrchestratedInterruptServiceImpl service = new OrchestratedInterruptServic
 final Task update = () -> userService.update(user);  // calls service.interrupt("before-save")
 final Task delete = () -> userService.delete(user);
 
-final boolean success = service.start(
+service.startOrFail(
         until(update, "before-save"), // pause just before saving
         finish(delete),               // run completely in the meantime
         finish(update));              // continue
@@ -35,8 +35,38 @@ final boolean success = service.start(
 | `until(task, "name")`     | the interruption with this description |
 | `next(task)` or `task`    | the next interruption                 |
 | `finish(task)`            | its end                               |
+| `untilBlocked(task)`      | it waits for another task             |
+
+`startOrFail()` throws an exception if a task fails, `start()` returns false instead.
 
 The interruption does not need to be part of production code, a test can wrap a dependency instead, see the spring boot repository above.
+
+
+### Waiting for locks
+
+`untilBlocked()` verifies that a task has to wait, e.g. for a (database) lock held by a paused task:
+
+```java
+service.startOrFail(
+        until(task1, "locked"), // holds the lock
+        untilBlocked(task2),    // has to wait for it, fails if it does not
+        finish(task1),          // releases the lock, task2 continues on its own
+        finish(task2));
+```
+
+A task counts as blocked if it neither interrupts nor ends within 200 milliseconds, see `untilBlocked(task, duration)` to change it.
+A slow task looks the same. Once the lock is released, both tasks might run at the same time until `task1` interrupts or ends.
+
+
+### Virtual threads
+
+Tasks run in platform threads by default. Pass a thread factory to use virtual threads (Java 21+), e.g. if your application does:
+
+```java
+new OrchestratedInterruptServiceImpl(Duration.ofSeconds(10), Thread.ofVirtual().factory());
+```
+
+A `TaskWrapper` is a thread itself and therefore always a platform thread.
 
 
 ## Understanding
@@ -152,15 +182,25 @@ As Task1  has finished, Task2 con continue ....
 
 Exceptions can occur and shall not interfere our tests. They are logged and can be verified after completion.
 `OrchestratedInterruptServiceImpl.start()` returns a boolean, which gives a quick hint whether everything was OK.
+`startOrFail()` throws an `OrchestrationException` with the original exception as cause instead.
 
 
 ### Failures
 
-`start()` throws an `OrchestrationException` if tasks cannot run as defined:
+`start()` and `startOrFail()` throw an `OrchestrationException` if tasks cannot run as defined:
 
-- a task neither interrupts nor ends in time (30 seconds by default), e.g. because it needs a lock which is held by a paused task
+- a task does not complete its step in time (30 seconds by default), e.g. because it interrupts endlessly or needs a lock which is held by a paused task
+- a task is expected to be blocked but it is not
 - a task has already ended but is in running order again, or it ends without reaching its checkpoint
 - `interrupt()` is called by a thread which is not a task, e.g. by asynchronous code
+- a `TaskWrapper` is started twice, or `start()` is called while it is already running
+
+Remaining tasks are aborted then: `interrupt()` throws an exception, so that they can clean up one by one, e.g. roll back.
+
+
+### Limitations
+
+Switching between tasks also synchronizes their memory. Therefore a missing `volatile` cannot be found, see jcstress below.
 
 
 ## Comparison
